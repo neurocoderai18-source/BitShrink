@@ -19,3 +19,13 @@ The symmetric grid has 255, 15 or 3 usable levels. INT8 stores signed bytes dire
 - Matrix rows are ground truth. For each class divide the diagonal by column total for precision and row total for recall. Average each across ten classes. Macro F1 averages the individual $2PR/(P+R)$ scores. Undefined ratios contribute zero.
 - Mean time ratio is FP32 time divided by candidate time at the same batch size. Throughput is batch size divided by mean seconds per batch.
 
+## Paired variation and dominance
+
+For seed i let dᵢ be candidate accuracy minus its own FP32 accuracy, measured in percentage points. The paired mean is Σdᵢ/n. Sample SD is √[Σ(dᵢ−mean)²/(n−1)]. Use the same expression on absolute accuracies for the accuracy SD. Five seeds give four degrees of freedom. Within each timing round compute FP32 mean latency divided by candidate mean latency at equal batch size. The pooled speed ratio uses all raw observations and generally differs from the arithmetic mean of round ratios.
+
+A candidate is dominated if another file is no larger and no less accurate, with at least one strict improvement. Sort by increasing bytes and descending accuracy for ties. A new accuracy record identifies the next frontier point. This takes O(k log k) sorting time for k=8 assignments. The grid grows as 2^L with L layers.
+
+## Three versus four levels
+
+For radius R, the three-level reconstruction is R × clip(round(w/R), −1, 1). The four-level diagnostic maps w to q = clip(round(1.5(w/R + 1)), 0, 3) and reconstructs (2q−3)R/3. The latter has no zero for positive R. Compare maximum magnitude with twice RMS, where RMS = √(Σw²/N). A smaller radius sacrifices extreme values to reduce spacing near the centre. All-zero matrices stay zero. These are validation-only simulations.
+

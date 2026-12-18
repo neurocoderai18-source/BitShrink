@@ -2,76 +2,84 @@
 
 **How much precision does a neural network actually need?**
 
-BitShrink measures how much disk space a Fashion-MNIST classifier can save before its predictions change. It converts one trained PyTorch checkpoint into seven inference configurations and measures CPU latency separately from storage.
+On Fashion-MNIST, storing weights as INT8 cut the file by **74.80%**. Across five training seeds, the mean test accuracy change after reconstruction was **−0.010 percentage points**. Running dynamic INT8 on this laptop became faster than FP32 only at larger batch sizes.
 
-![BitShrink INT8 summary](figures/14_executive_summary.png)
+![Native INT8 versus FP32 on one CPU thread](figures/15_batch_speedup.png)
 
-## Results on 10,000 held-out images
+## When does native INT8 help?
 
-| Model | File MB | Compression | Accuracy | Agreement | Batch 1 ms | Batch 128 ms |
+On an AMD Ryzen 7 7435HS with one PyTorch thread and the oneDNN quantised backend, single-image dynamic INT8 took **4.02× as long** as FP32. At batch 128 it delivered **1.33×** FP32 throughput, about 138,280 images/s. These are forward calls with inputs ready on CPU.
+
+| Batch | 1 | 8 | 32 | 64 | 128 | 256 |
 |---|---:|---:|---:|---:|---:|---:|
-| FP32 | 2.146 | 1.00× | 88.90% | 100.00% | 0.0745 | 1.2781 |
-| FP16 | 1.074 | 2.00× | 88.89% | 99.99% | 0.1736 | 17.8891 |
-| INT8 | 0.541 | 3.97× | 88.93% | 99.61% | 0.0700 | 1.2314 |
-| Native8 | 0.541 | 3.97× | 88.93% | 99.48% | 0.3489 | 0.9343 |
-| INT4 | 0.273 | 7.86× | 87.60% | 94.52% | 0.0748 | 1.2160 |
-| Mixed | 0.474 | 4.53× | 88.27% | 96.11% | 0.0729 | 1.2334 |
-| INT2 | 0.139 | 15.39× | 11.24% | 11.10% | 0.0693 | 1.2238 |
+| FP32 time / Native8 time | 0.25× | 0.43× | 0.75× | 0.98× | 1.33× | 1.44× |
+| Native8 wins in five rounds | 0 | 0 | 0 | 0 | 5 | 5 |
 
-Times are mean milliseconds per forward call on one AMD Ryzen 7 7435HS CPU thread. File sizes use decimal MB. Accuracy and agreement come from batch-128 evaluation. Speed ratios above one indicate faster inference at that batch size.
+[Follow-up measurements](results/probe.csv) put the transition near **64–72 images**. Batch 64 won one of five follow-up rounds. Batch 72 was the first tested size that won all five, by a small margin. Dynamic activation quantisation and dispatch could impose fixed costs that larger batches absorb. No operator profiling was performed to isolate the cause.
 
-**INT8 gave the smallest file that matched or exceeded FP32 accuracy in this run.** The difference was three additional correct predictions. Manual INT8 changed 39 predictions and Native8 changed 52. This small accuracy gap offers little evidence of a general improvement. INT2 saved the most space but accuracy fell to 11.24%.
+## What changes across training runs?
 
-**Batch size changed the runtime result.** Native8 took 4.68× as long as FP32 for one image but ran 1.37× faster for 128 images, reaching 137,007 images/s. FP16 was slower at both sizes. Small timing differences among reconstructed variants reflect repeat measurements of FP32 execution.
+We trained five classifiers with identical split membership. Each row compares a representation with its own seed's FP32 checkpoint. Accuracy is the percentage correct on the same 10,000 test images at batch 128. SD is the sample standard deviation across training seeds. Δ is candidate minus FP32 in percentage points.
 
-![File size and test accuracy](figures/06_compression_vs_accuracy.png)
+| Representation | Portable bytes | Ratio | Mean accuracy ± SD (%) | Mean Δ (pp) | Range (%) |
+|---|---:|---:|---:|---:|---:|
+| FP32 | 2,145,813 | 1.00× | 89.004 ± 0.274 | 0 | 88.73–89.46 |
+| FP16 | 1,074,197 | 2.00× | 88.998 ± 0.267 | −0.006 | 88.73–89.44 |
+| INT8 reconstructed | 540,693 | 3.97× | 88.994 ± 0.245 | −0.010 | 88.78–89.41 |
+| Native8 dynamic | 540,693 | 3.97× | 88.970 ± 0.262 | −0.034 | 88.70–89.40 |
+| INT4 | 273,173 | 7.86× | 87.972 ± 0.466 | −1.032 | 87.50–88.48 |
+| 8/4/4 | 473,877 | 4.53× | 88.440 ± 0.411 | −0.564 | 87.95–88.93 |
+| **8/4/8** | **475,221** | **4.52×** | **88.864 ± 0.283** | **−0.140** | **88.57–89.31** |
+| INT2 | 139,413 | 15.39× | 10.656 ± 0.920 | −78.348 | 10.00–12.00 |
+
+![Paired changes in accuracy](figures/17_paired_changes.png)
+
+The [original run](results/original) gained three correct predictions with manual INT8. Across seeds its paired changes were +0.03, −0.02, −0.05, −0.06 and +0.05 pp. These observations do not establish an accuracy improvement or formal equivalence. The [per-seed table](results/study/test.csv) includes extra variants selected on individual seeds. Only configurations tested on all five appear above.
+
+## Which layers deserve eight bits?
+
+There are eight possible assignments of four or eight bits to three weight matrices. The [validation search](results/grid.csv) compares all eight. A point lies on the frontier when no other configuration is at least as accurate and at least as small with one strict advantage.
+
+![Validation accuracy versus file size](figures/16_pareto.png)
+
+| Seed 42 validation rule | Widths in layer order | Validation accuracy | Test accuracy |
+|---|---|---:|---:|
+| Smallest within 0.5 pp of FP32 | 8/4/8 | 88.84% | 88.86% |
+| Smallest within 1 pp | 8/4/4 | 88.26% | 88.27% |
+| Smallest within 2 pp | 4/4/4 | 87.36% | 87.60% |
+| Highest accuracy within 500,000 bytes | 8/4/8 | 88.84% | 88.86% |
+
+The budget winner was **8/4/8 in all five runs**. Giving the output layer eight bits cost just 1,344 additional file bytes compared with 8/4/4 and recovered 0.424 pp on average. The first layer was most sensitive to isolated INT4 in three runs and the output layer in two. [All selections](results/study/choices.csv) used validation data. The test set was already seen in the original project, so the extension is exploratory.
+
+## What actually runs?
+
+Each weight matrix uses one symmetric grid with nearest-even rounding. For bit width $b$,
+
+$$m=2^{b-1}-1,\qquad s=\max |W|/m,\qquad Q=\mathrm{clip}(\mathrm{round}(W/s),-m,m),\qquad \hat W=sQ.$$
+
+Zero matrices use a scale of one. Packed INT4 stores two codes per byte, INT2 four. Integer archives keep FP32 biases. File sizes include metadata.
+
+- **FP16** uses half tensors on this CPU. Internal accumulation precision depends on the backend.
+- **INT8, INT4, INT2 and mixed widths** reconstruct FP32 weights before timing. Their small files do not imply small runtime buffers or faster arithmetic.
+- **Native8** uses PyTorch dynamic INT8 linear operations. Its portable archive is byte-identical to INT8. Its separately saved dynamic state dictionary measured **542,719 bytes**. Backend working memory is separate.
+- **INT2** uses three symmetric levels. At seed 42, 534,642 of 535,040 weights became zero. A [validation-only diagnostic](results/study/int2.csv) shows that changing the range and the number of levels both matter.
 
 ## Model and training
 
-Fashion-MNIST contains 28 × 28 grayscale images in ten clothing categories. The [class counts](results/classes.csv) cover the seeded training and validation split. Each original training class has 6,000 examples. Each pixel is divided by 255.
+Fashion-MNIST has ten clothing categories. Each image becomes 784 grayscale values scaled to [0, 1]. The [split](results/classes.csv) uses 55,000 training and 5,000 validation examples. The network has 535,818 trainable parameters.
 
 ```mermaid
 flowchart LR
-  A["784 pixels"] --> B["Linear 512"]
-  B --> C["ReLU"]
-  C --> D["Linear 256"]
-  D --> E["ReLU"]
-  E --> F["10 logits"]
+  A["784 pixels"] --> B["Linear 512"] --> C["ReLU"] --> D["Linear 256"] --> E["ReLU"] --> F["10 logits"]
 ```
 
-All 535,818 parameters were trainable. Adam used a learning rate of 0.001 and batches of 128 with cross entropy. Seed 42 assigned 55,000 examples to training and 5,000 to validation. The RTX 4050 Laptop GPU completed 15 epochs in 14.25 seconds. Epoch 15 achieved the highest validation accuracy, 89.20%. Training accuracy was 92.94%, with training and validation losses of 0.1852 and 0.3303. All conversions start from that checkpoint.
+Adam used a learning rate of 0.001, cross entropy and batches of 128 for 15 epochs. Training ran on an RTX 4050 Laptop GPU. The first checkpoint with maximum validation accuracy wins.
 
-![Training curves](figures/02_training_curves.png)
-
-## How weights are stored and executed
-
-A smaller file can help distribute a model to a device with limited storage. Whether it also helps inference depends on what the device actually executes. For each weight matrix $W$ and bit width $b$, the manual symmetric quantiser uses
-
-$$m=2^{b-1}-1,\quad s=\frac{\max |W|}{m}$$
-
-$$Q=\mathrm{clip}(\mathrm{round}(W/s),-m,m),\qquad \hat W=sQ.$$
-
-An all-zero matrix uses a scale of one. INT4 packs two codes per byte and INT2 packs four. Integer formats keep FP32 biases. The reported file ratio divides the FP32 archive length by each candidate's archive length including metadata.
-
-- **FP16** stores half weights and biases and uses half inputs on CPU.
-- **INT8, INT4, INT2 and Mixed** reconstruct FP32 weights once before inference. They simulate the prediction effects of reduced weight precision.
-- **Native8** uses the same INT8 storage grid with PyTorch dynamic quantised CPU linear operations. Activations are quantised at runtime.
-
-![CPU timings](figures/05_inference_latency.png)
-
-## Which layer needs more bits?
-
-On validation data, converting only the first layer to INT4 cost **1.38 percentage points**, versus 0.18 for the second layer and 0.96 for the output. Isolated INT8 changes were all within 0.06 points. Before test evaluation, the largest isolated INT4 drop selected **8/4/4** bits in network order. The first layer holds about 75% of the weights, so protecting it is expensive.
-
-![Validation sensitivity](figures/10_layer_sensitivity.png)
-
-Mixed recovered 0.67 percentage points over INT4 on the test set. It saved another 66,816 bytes relative to INT8 while losing 0.66 points. Uniform INT4 remains the smaller option if a 1.30-point loss from FP32 is acceptable.
-
-![Uniform and mixed precision](figures/11_mixed_precision_comparison.png)
+![Seed 42 training curves](figures/02_training_curves.png)
 
 ## Reproduce locally
 
-The tested environment used Windows, Python 3.12.10, PyTorch 2.9.1 with CUDA 12.8 and torchvision 0.24.1. The GPU had 6,141 MiB of VRAM and the machine had 24 GB of RAM. The pinned wheels target CUDA 12.8. For CPU-only installation replace cu128 with cpu throughout requirements.txt. Training automatically uses CPU when CUDA is unavailable.
+Tested on Windows with Python 3.12.10 and CUDA 12.8 wheels. For CPU-only installation replace `cu128` with `cpu` throughout requirements.txt. Timing depends on hardware and machine load.
 
 ```powershell
 git clone https://github.com/neurocoderai18-source/BitShrink.git
@@ -81,30 +89,31 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 python -m pytest -q
 python main.py
-python main.py --reuse
+python study.py
 streamlit run app.py
 ```
 
-Run the full command once to download the dataset and generate local checkpoints and predictions. The optional `--reuse` command repeats evaluation and replaces measurements using the existing checkpoint. The app reads the latest saved results. Choose a precision, filter disagreements and vary the quantisation grid with the calculator.
+- `python main.py` trains seed 42, selects widths, evaluates test predictions, benchmarks six batch sizes and creates the app inputs and figures 1–16.
+- `python study.py` runs the five-seed comparison and figure 17. It keeps separate checkpoints. Both commands accept `--reuse` to skip completed training and replace derived results. Run from the project root.
+- The app compares stored predictions, disagreement cases, confidence, timing and validation choices. Its calculator exposes rounding and reconstruction error.
 
-## Evidence and limitations
+## Evidence and limits
 
-The [benchmark CSV](results/benchmark_results.csv) and [JSON](results/benchmark_results.json) include mean, median and P95 times from 500 calls after 30 warm-ups, throughput, conversion overhead, process RSS, confidence, macro metrics and weight errors. Data loading and model conversion are outside timed calls. RSS includes the entire process. Reconstructed weights occupy FP32 memory. A single seed and laptop cannot establish universal speedups. Future work could compare per-channel scales, repeat training across seeds and profile native INT4 kernels on supported devices.
-
-| Location | Contents |
+| Location | Purpose |
 |---|---|
-| [src](src) | Dataset, model, training, quantisation, benchmarking and plotting |
-| [tests](tests) | Mathematical and checkpoint checks |
-| [results](results) | Training history, validation experiments, environment and test metrics |
-| [figures](figures) | Fourteen figures including examples and confusion matrices |
-| [docs](docs) | [Mathematics](docs/mathematics.md), [protocol](docs/methodology.md) and [limitations](docs/limitations.md) |
-| `data/`, `models/` | Local downloads, archives and predictions excluded from Git |
+| [Audit](docs/audit.md) | Original claims, independent checks, corrections and evidence limits |
+| [Protocol](docs/methodology.md), [math](docs/mathematics.md), [limitations](docs/limitations.md) | Formulas, timing and interpretation |
+| [CPU results](results/benchmark_results.csv), [raw calls](results/timings.csv), [batch effects](results/native_batches.csv) | Latency, throughput, confidence, errors, memory and agreement |
+| [Five-seed study](results/study), [figures](figures) | Histories, sensitivity, validation choices and plots |
+| [Source](src), [tests](tests) | Training, storage format, evaluation and checks |
 
-## References and disclosure
+One dataset, one split and one CPU limit generalisation. Process RSS includes all loaded models and other allocations. A useful next experiment would measure isolated peak memory and compare per-channel scales on new data. Raw images, checkpoints and individual predictions remain local.
 
-- [Xiao, Rasul and Vollgraf, Fashion-MNIST](https://github.com/zalandoresearch/fashion-mnist)
+## References and development
+
+- [Fashion-MNIST by Xiao, Rasul and Vollgraf](https://github.com/zalandoresearch/fashion-mnist)
 - [PyTorch](https://pytorch.org/) and [torchvision](https://github.com/pytorch/vision)
-- [Kingma and Ba, Adam](https://arxiv.org/abs/1412.6980)
+- [Adam by Kingma and Ba](https://arxiv.org/abs/1412.6980)
 
-OpenAI Codex assisted with implementation, execution, testing, visualisation and documentation. The measurements come from local runs.
+OpenAI Codex assisted with implementation, experimental execution, audit, testing, visualisation and writing. Results were measured locally. The audit was an additional AI-assisted review of the same project.
 

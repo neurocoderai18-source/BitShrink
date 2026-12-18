@@ -1,0 +1,5 @@
+rule,bits
+loss <= 0.5 pp,8/4/8
+loss <= 1 pp,8/4/4
+loss <= 2 pp,4/4/4
+<= 500000 bytes,8/4/8
