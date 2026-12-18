@@ -22,7 +22,9 @@ def save(name):
 def bars(ax, values, title, unit, digits=2):
     ax.barh(values.index, values, color=[COLORS[k] for k in values.index])
     ax.bar_label(ax.containers[0], fmt=f"%.{digits}f", padding=4)
-    ax.set(title=title, xlabel=unit, xlim=(0, values.max()*1.23))
+    ax.set(title=title, xlabel=unit, xlim=(0, values.max()*1.25))
+    if unit == "Percent":
+        ax.set_xticks(range(0, 101, 20))
     ax.invert_yaxis()
 
 
@@ -32,6 +34,9 @@ def figures():
                          "axes.titlepad": 14, "figure.constrained_layout.use": True})
     table = pd.read_csv("results/benchmark_results.csv")
     rows = table[table.batch == 1].set_index("name")
+    for name in rows.index:
+        if name.startswith("Grid"):
+            COLORS[name] = "#986623"
     history = pd.read_csv("results/training_history.csv")
     sensitivity = pd.read_csv("results/layer_sensitivity.csv")
     saved = np.load("models/predictions.npz")
@@ -77,18 +82,22 @@ def figures():
     for ax, batch in zip(axes, [1, 128]):
         frame = table[table.batch == batch].set_index("name")
         bars(ax, frame.mean_ms, f"CPU   /   Batch {batch}", "Mean ms per batch", 3)
-    fig.suptitle("Only Native8 uses integer kernels • INT rows and Mixed run in FP32")
+    fig.suptitle("CPU forward calls   /   Only Native8 uses quantised linear kernels")
     save("05_inference_latency")
 
     fig, ax = plt.subplots(figsize=(8, 4))
     for name, row in rows.iterrows():
-        ax.scatter(row.ratio, row.accuracy, s=220 if name=="INT8" else 70, color=COLORS[name], label=name)
-    ax.set(title="Accuracy retained as files shrink", ylabel="Test accuracy (%)",
+        ax.scatter(row.ratio, row.accuracy, s=200 if name in ("INT8", "Mixed") else 45,
+                   color=COLORS[name], label=name)
+    ax.set(title="Accuracy retained as files shrink", ylabel="Test accuracy (%)", ylim=(0, 101),
            xlabel="FP32 file size / model file size (×)")
     ax.margins(.1, .2)
     if "Native8" in rows.index and rows.loc["Native8","accuracy"] == rows.loc["INT8","accuracy"]:
         ax.annotate("INT8 and Native8 coincide", (rows.loc["INT8","ratio"], rows.loc["INT8","accuracy"]),
                     xytext=(1, 65), arrowprops=dict(arrowstyle="-", color=NAVY), fontsize=10)
+    if "Grid848" in rows.index:
+        ax.annotate(rows.loc["Mixed","bits"]+" and 8/4/8", (rows.loc["Grid848","ratio"], rows.loc["Grid848","accuracy"]),
+                    xytext=(7, 76), arrowprops=dict(arrowstyle="-", color=NAVY), fontsize=10)
     ax.legend(bbox_to_anchor=(1, 1))
     save("06_compression_vs_accuracy")
 
@@ -123,11 +132,11 @@ def figures():
     ax.legend()
     save("10_layer_sensitivity")
 
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3))
-    subset = rows.loc[["INT8", "Mixed", "INT4"]]
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    subset = rows.loc[["INT8", "Mixed", *[k for k in rows.index if k.startswith("Grid")], "INT4"]]
     bars(axes[0], subset.file_bytes/1000, "File size", "kB")
     bars(axes[1], subset.accuracy, "Test accuracy", "Percent")
-    fig.suptitle("Mixed layer widths   /   "+rows.loc["Mixed", "bits"]+" bits")
+    fig.suptitle("Mixed = "+rows.loc["Mixed", "bits"]+"   /   Grid labels give the three bit widths")
     save("11_mixed_precision_comparison")
 
     fig, axes = plt.subplots(2, 4, figsize=(11, 6))
@@ -155,6 +164,7 @@ def figures():
                     color="white" if value>500 else NAVY)
     save("13_confusion_matrices")
     summary(rows)
+    research_figures(table)
 
 
 def summary(rows):
@@ -168,16 +178,58 @@ def summary(rows):
         ("Test accuracy", f"{base.accuracy:.2f}% → {result.accuracy:.2f}%"),
         ("Accuracy change", f"{-result.drop_pp:+.2f} pp"),
         ("Prediction agreement", f"{result.agreement:.2f}%"),
-        ("CPU speed ratio • batch 1", f"{result.speedup:.2f}×")]
+        ("File reduction", f"{result.reduction_pct:.2f}%")]
     for i, (label, value) in enumerate(metrics):
         x, y = .06+.5*(i%2), .61-.19*(i//2)
         fig.text(x, y, label, color="#BDD0E2", fontsize=12)
         fig.text(x, y-.09, value, color="white", fontsize=20, weight="bold")
     fig.text(.06, .035, "Reconstruction restores FP32 memory use before inference.", color="#78DFD1")
     save("14_executive_summary")
-    lines = ["# BitShrink · test results", "", "Mean latency on one CPU thread.", ""]
+    lines = ["# BitShrink · test results", "", "Test accuracy at batch 128. Mean latency on one CPU thread.", ""]
     for name, row in rows.iterrows():
         lines.append(f"- {name} ({row.execution}) · {row.accuracy:.2f}% accuracy, "
                      f"{row.ratio:.2f}× compression, {row.mean_ms:.4f} ms at batch 1.")
     Path("results/experiment_summary.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def research_figures(table):
+    if "Native8" in table.name.values:
+        fig, ax = plt.subplots(figsize=(8, 4.6))
+        for data, label, color, marker in [
+            (table, "All models", TEAL, "o"),
+            (pd.read_csv("results/probe.csv"), "Two-model follow-up", ORANGE, "s")]:
+            native = data[data.name == "Native8"].sort_values("batch")
+            ax.plot(native.batch, native.speedup, marker=marker, color=color, label=label)
+            ax.vlines(native.batch, native.min_speedup, native.max_speedup, color=color, lw=2)
+            if label == "All models":
+                for row in native.itertuples():
+                    ax.annotate(f"{row.speedup:.2f}×", (row.batch, row.speedup),
+                                xytext=(6, -24 if row.batch in (8, 32, 64, 128) else 10),
+                                textcoords="offset points", color=TEAL)
+        ax.axhline(1, ls="--", color=NAVY, lw=1)
+        ax.set(xscale="log", xticks=[1, 8, 32, 64, 128, 256], ylim=(0, None),
+               title="Native INT8 speedup by batch size", xlabel="Images per call (log scale)",
+               ylabel="FP32 time / Native8 time (×)")
+        ax.set_xticklabels(["1", "8", "32", "64", "128", "256"])
+        ax.set_ylim(0, ax.get_ylim()[1]*1.12)
+        ax.set_xlim(.85, 410)
+        ax.legend(loc="upper left", title="Vertical bars span five rounds")
+        save("15_batch_speedup")
+
+    grid = pd.read_csv("results/grid.csv")
+    best = grid[grid.pareto]
+    fig, ax = plt.subplots(figsize=(8.5, 5))
+    ax.plot(best.file_bytes/1000, best.accuracy, color=TEAL, label="Pareto frontier", marker="o")
+    other = grid[~grid.pareto]
+    ax.scatter(other.file_bytes/1000, other.accuracy, color=ORANGE, label="Dominated", marker="x", s=60)
+    for row in grid.itertuples():
+        offset = (-42, 6) if row.bits == "8/4/8" else (6, 6)
+        ax.annotate(row.bits, (row.file_bytes/1000, row.accuracy), xytext=offset,
+                    textcoords="offset points", fontsize=10)
+    ax.axvline(500, color=NAVY, ls=":", label="500 kB budget")
+    ax.set(title="Eight ways to store three layers", xlabel="Portable file size (decimal kB)",
+           ylabel="Validation accuracy (%)")
+    ax.margins(x=.15, y=.18)
+    ax.legend(loc="upper left")
+    save("16_pareto")
 

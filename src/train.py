@@ -8,8 +8,9 @@ from .dataset import pixels, training_split
 from .model import network
 
 
-def train():
-    torch.manual_seed(42)
+def train(seed=42, checkpoint="models/best.pt", log="results/training_history.csv"):
+    # Vary initialisation and shuffle order, keeping validation membership fixed.
+    torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     data, fit, valid = training_split()
     x = pixels(data).to(device)
@@ -41,11 +42,11 @@ def train():
             accuracy = (scores.argmax(1) == y[valid]).float().mean().item()
         if accuracy > best:
             best = accuracy
-            torch.save(model.state_dict(), "models/best.pt")
+            torch.save(model.state_dict(), checkpoint)
         row = dict(epoch=epoch, train_loss=total_loss.item()/len(fit),
                    train_accuracy=correct.item()/len(fit), val_loss=val_loss,
                    val_accuracy=accuracy, seconds=time.perf_counter()-start, device=device)
         print(row, flush=True)
         history.append(row)
-        pd.DataFrame(history).to_csv("results/training_history.csv", index=False)
+        pd.DataFrame(history).to_csv(log, index=False)
 
