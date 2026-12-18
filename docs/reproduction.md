@@ -43,6 +43,8 @@ Training reuses verified checkpoints when their history files are also present. 
 
 ## Interpretation
 
+The published-evidence tests check the committed report against the recorded CSV files. Local reproductions change timings and may change other outcomes. Run the tests on a clean checkout first. After generating new measurements use `python research.py verify` for local artifacts. To publish a new study update the report alongside its results.
+
 - test.csv records paired quality and real torch.save byte lengths. The estimated payload includes FP32 bias and scale bytes. Archive overhead includes serialisation metadata and alignment. All V2 compression quality rows use decoded FP32 computation. MSE compares weights with their own unrounded source, including the corresponding fine-tuned source for QAT.
 - training.csv records cumulative seconds per branch including validation and checkpoint writes. Fine-tuning uses its final epoch. Baseline selection takes the earliest validation maximum. Epoch accuracy in the curves is validation accuracy.
 - summary.csv includes variants measured on all five seeds. change and change_pp mean candidate minus baseline. low and high describe the paired 95% interval. comparisons.csv adds direct paired contrasts. The direction of drop_pp in the search is reversed. Positive drop consumes accuracy allowance.

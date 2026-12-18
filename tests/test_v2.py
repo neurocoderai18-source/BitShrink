@@ -189,3 +189,47 @@ def test_published_evidence(case):
     memory = read(case, "memory")
     assert memory.groupby("engine").size().eq(3).all()
     assert (memory.peak - memory.loaded == memory.inference_delta).all()
+
+
+def test_report_matches_measurements():
+    from pathlib import Path
+    from v2.tables import combined, comparisons, paired
+    report = Path("docs/research_report.md").read_text(encoding="utf-8")
+    trials = combined("all_searches")
+    greedy_rows = trials[trials.method == "greedy"]
+    grids = trials[trials.method == "exact"].drop_duplicates(["case", "seed"])
+    assert f"{greedy_rows.gap_bytes.eq(0).sum()} of {len(greedy_rows)}" in report
+    assert f"{greedy_rows.gap_bytes.max():,} bytes" in report
+    assert f"{greedy_rows.seconds.sum():.2f} s" in report
+    assert f"{grids.seconds.sum():.2f} s" in report
+    for case in CASES:
+        row = comparisons().query("case == @case and candidate == 'qat4' and reference == 'control4'").iloc[0]
+        interval_text = f"[{row.low:.3f}, {row.high:.3f}]".replace("-", "−")
+        assert f"+{row['mean']:.3f} | {row.sd:.3f} | {interval_text}" in report
+        latency = combined("runtime").query("case == @case and batch == 128").set_index("engine")
+        engines = ["Torch", "Torch8", "ORT", "ORT8"]
+        assert " | ".join(f"{latency.loc[e, 'mean_ms']:.3f}" for e in engines) in report
+    other = paired("cifar-cnn").drop(index=42)
+    assert f"+{(other.qat4-other.control4).mean():.2f} pp" in report
+
+
+def test_dashboard_offline():
+    from streamlit.testing.v1 import AppTest
+    app = AppTest.from_file("../app.py", default_timeout=60).run()
+    pages = app.sidebar.radio[0].options
+    assert len(pages) == 10
+    for name in pages:
+        app.sidebar.radio[0].set_value(name).run()
+        assert not app.exception
+        if name == "Precision optimiser":
+            for case in app.selectbox[0].options:
+                app.selectbox[0].set_value(case).run()
+                assert not app.exception and len(app.metric) == 2
+            app.multiselect[0].set_value([4, 8]).run()
+            app.slider[0].set_value(0).run()
+            assert len(app.warning) == 2
+            app.multiselect[0].set_value([]).run()
+            assert len(app.warning) == 1
+        if name == "Prediction explorer":
+            app.checkbox[0].check().run()
+            assert not app.exception and len(app.metric) == 3
