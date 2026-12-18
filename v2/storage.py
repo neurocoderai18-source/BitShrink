@@ -40,19 +40,25 @@ def decode(base, blob):
     for layer, record in zip(layers(model), records, strict=True):
         bits, stored, step, bias = record
         payload += stored.nbytes + bias.nbytes
-        if bits not in WIDTHS or bias.shape != layer.bias.shape or not torch.isfinite(bias).all():
+        if type(bits) is not int or bits not in WIDTHS or bias.dtype != torch.float32:
+            raise ValueError("Invalid record type")
+        if bias.shape != layer.bias.shape or not torch.isfinite(bias).all():
             raise ValueError("Invalid archive")
         if bits < 16:
             channel_shape = (layer.weight.size(0),) + (1,)*(layer.weight.ndim-1)
+            if not isinstance(step, torch.Tensor) or step.dtype != torch.float32:
+                raise ValueError("Invalid scale type")
             if step.shape not in (channel_shape, (1,)*layer.weight.ndim):
                 raise ValueError("Invalid scale axes")
             codes = unpack(stored, layer.weight.shape) if bits == 4 else stored
-            if codes.dtype != torch.int8 or (codes == -128).any() or not (step > 0).all():
+            if codes.shape != layer.weight.shape or codes.dtype != torch.int8:
+                raise ValueError("Invalid code tensor")
+            if (codes == -128).any() or not (step > 0).all():
                 raise ValueError("Invalid grid")
             scales += step.nbytes
             weight = codes.float()*step
         else:
-            if stored.dtype != (torch.float16 if bits == 16 else torch.float32):
+            if step is not None or stored.dtype != (torch.float16 if bits == 16 else torch.float32):
                 raise ValueError("Invalid floating format")
             weight = stored.float()
         if weight.shape != layer.weight.shape or not torch.isfinite(weight).all():
