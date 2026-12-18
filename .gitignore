@@ -1,0 +1,13 @@
+.venv*/
+data/
+models/
+learning/
+portfolio/
+__pycache__/
+.pytest_cache/
+*.log
+*.tmp
+.env*
+.streamlit/
+_local*
+
