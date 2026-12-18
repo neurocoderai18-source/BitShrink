@@ -1,0 +1,12 @@
+{
+  "python": "3.12.10",
+  "os": "Windows",
+  "torch": "2.9.1+cu128",
+  "torchvision": "0.24.1+cu128",
+  "cuda": "12.8",
+  "threads": 1,
+  "engine": "onednn",
+  "parameters": 535818,
+  "trainable": 535818,
+  "gpu": "NVIDIA GeForce RTX 4050 Laptop GPU"
+}

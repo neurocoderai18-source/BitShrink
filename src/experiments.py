@@ -86,6 +86,7 @@ def evaluate():
     truth = test.targets.numpy()
     outputs = dict(truth=truth, images=test.data.numpy(), classes=test.classes)
     rows = []
+    baseline_ms = {}
     for name, widths in configs.items():
         native = name == "Native8"
         inputs = x.half() if name == "FP16" else x
@@ -115,7 +116,9 @@ def evaluate():
         info.update(classification(matrix), execution=execution, confidence=float(confidence.mean()))
         for size in (1, 128):
             stats = timing(model, inputs, size)
-            speedup = rows[size == 128]["mean_ms"]/stats["mean_ms"] if name != "FP32" else 1
+            if name == "FP32":
+                baseline_ms[size] = stats["mean_ms"]
+            speedup = baseline_ms[size] / stats["mean_ms"]
             rows.append(dict(info, batch=size, speedup=speedup, **stats))
         print(name, info["accuracy"], flush=True)
     np.savez_compressed("models/predictions.npz", **outputs)

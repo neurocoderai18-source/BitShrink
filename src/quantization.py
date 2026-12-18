@@ -81,7 +81,8 @@ def encode(model, widths, path):
             raise ValueError("Unsupported precision")
         bias = layer.bias.detach()
         layers.append((bits, weight.shape, stored, scale, bias.half() if bits == 16 else bias))
-    torch.save(layers, path)
+    with open(path, "wb") as file:
+        torch.save(layers, file)  # Keep internal archive names identical across variants.
 
 
 def decode(path, native=False):

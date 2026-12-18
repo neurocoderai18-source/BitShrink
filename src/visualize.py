@@ -82,10 +82,13 @@ def figures():
 
     fig, ax = plt.subplots(figsize=(8, 4))
     for name, row in rows.iterrows():
-        ax.scatter(row.ratio, row.accuracy, s=90, color=COLORS[name], label=name)
+        ax.scatter(row.ratio, row.accuracy, s=220 if name=="INT8" else 70, color=COLORS[name], label=name)
     ax.set(title="Accuracy retained as files shrink", ylabel="Test accuracy (%)",
            xlabel="FP32 file size / model file size (×)")
     ax.margins(.1, .2)
+    if "Native8" in rows.index and rows.loc["Native8","accuracy"] == rows.loc["INT8","accuracy"]:
+        ax.annotate("INT8 and Native8 coincide", (rows.loc["INT8","ratio"], rows.loc["INT8","accuracy"]),
+                    xytext=(1, 65), arrowprops=dict(arrowstyle="-", color=NAVY), fontsize=10)
     ax.legend(bbox_to_anchor=(1, 1))
     save("06_compression_vs_accuracy")
 
